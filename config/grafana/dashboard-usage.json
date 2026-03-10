@@ -1,0 +1,381 @@
+{
+    "__inputs": [],
+    "annotations": {
+        "list": []
+    },
+    "description": "TOM — Tableau de bord usage développeurs",
+    "editable": true,
+    "fiscalYearStartMonth": 0,
+    "graphTooltip": 1,
+    "id": null,
+    "links": [],
+    "panels": [
+        {
+            "title": "📊 Adoption globale",
+            "type": "stat",
+            "gridPos": {
+                "h": 4,
+                "w": 8,
+                "x": 0,
+                "y": 0
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "count(count by (user) (increase(vllm:request_success_total{job=\"vllm-chat\"}[7d]))) / 35 * 100",
+                    "legendFormat": "% devs actifs (7j)"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "percent",
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "red",
+                                "value": null
+                            },
+                            {
+                                "color": "yellow",
+                                "value": 30
+                            },
+                            {
+                                "color": "green",
+                                "value": 60
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "title": "Total requêtes aujourd'hui",
+            "type": "stat",
+            "gridPos": {
+                "h": 4,
+                "w": 8,
+                "x": 8,
+                "y": 0
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "sum(increase(vllm:request_success_total{job=~\"vllm-chat|vllm-fim\"}[24h]))",
+                    "legendFormat": "Requêtes (24h)"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                }
+            }
+        },
+        {
+            "title": "Ratio RAG / Chat pur",
+            "type": "piechart",
+            "gridPos": {
+                "h": 4,
+                "w": 8,
+                "x": 16,
+                "y": 0
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "sum(increase(tom_rag_requests_total[24h]))",
+                    "legendFormat": "RAG"
+                },
+                {
+                    "expr": "sum(increase(vllm:request_success_total{job=\"vllm-chat\"}[24h])) - sum(increase(tom_rag_requests_total[24h]))",
+                    "legendFormat": "Chat pur"
+                }
+            ]
+        },
+        {
+            "title": "Requêtes par utilisateur — Aujourd'hui",
+            "type": "barchart",
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 0,
+                "y": 4
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "topk(20, sum by (user) (increase(vllm:request_success_total{job=\"vllm-chat\"}[24h])))",
+                    "legendFormat": "{{user}}"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "fillOpacity": 80
+                    }
+                }
+            },
+            "options": {
+                "orientation": "horizontal",
+                "showValue": "always"
+            }
+        },
+        {
+            "title": "Requêtes par utilisateur — Cette semaine",
+            "type": "barchart",
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 12,
+                "y": 4
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "topk(20, sum by (user) (increase(vllm:request_success_total{job=\"vllm-chat\"}[7d])))",
+                    "legendFormat": "{{user}}"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "fillOpacity": 80
+                    }
+                }
+            },
+            "options": {
+                "orientation": "horizontal",
+                "showValue": "always"
+            }
+        },
+        {
+            "title": "Tokens consommés par utilisateur (prompt + completion)",
+            "type": "table",
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 0,
+                "y": 12
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "topk(20, sum by (user) (increase(vllm:prompt_tokens_total{job=\"vllm-chat\"}[7d])))",
+                    "legendFormat": "Prompt tokens",
+                    "format": "table",
+                    "instant": true
+                },
+                {
+                    "expr": "topk(20, sum by (user) (increase(vllm:generation_tokens_total{job=\"vllm-chat\"}[7d])))",
+                    "legendFormat": "Completion tokens",
+                    "format": "table",
+                    "instant": true
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": [
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "user"
+                        },
+                        "properties": [
+                            {
+                                "id": "custom.width",
+                                "value": 200
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "title": "Taux d'abandon FIM (requêtes annulées)",
+            "type": "timeseries",
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 12,
+                "y": 12
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "rate(vllm:request_failure_total{job=\"vllm-fim\", reason=\"cancelled\"}[5m]) / (rate(vllm:request_success_total{job=\"vllm-fim\"}[5m]) + rate(vllm:request_failure_total{job=\"vllm-fim\"}[5m]))",
+                    "legendFormat": "Taux d'abandon FIM"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "percentunit",
+                    "min": 0,
+                    "max": 1,
+                    "custom": {
+                        "fillOpacity": 15,
+                        "lineWidth": 2
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "yellow",
+                                "value": 0.3
+                            },
+                            {
+                                "color": "red",
+                                "value": 0.6
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "title": "Erreurs par utilisateur (7 jours)",
+            "type": "barchart",
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 0,
+                "y": 20
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "topk(10, sum by (user) (increase(vllm:request_failure_total{job=~\"vllm-chat|vllm-fim\"}[7d])))",
+                    "legendFormat": "{{user}}"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "color": {
+                        "mode": "palette-classic"
+                    },
+                    "custom": {
+                        "fillOpacity": 80
+                    }
+                }
+            }
+        },
+        {
+            "title": "Distribution taille des contextes",
+            "type": "histogram",
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 12,
+                "y": 20
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "sum(increase(vllm:prompt_tokens_total_bucket{job=\"vllm-chat\"}[24h])) by (le)",
+                    "legendFormat": "{{le}} tokens",
+                    "format": "heatmap"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "fillOpacity": 80
+                    }
+                }
+            }
+        },
+        {
+            "title": "Pic de charge par heure de la journée",
+            "type": "timeseries",
+            "gridPos": {
+                "h": 8,
+                "w": 24,
+                "x": 0,
+                "y": 28
+            },
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "targets": [
+                {
+                    "expr": "sum(increase(vllm:request_success_total{job=\"vllm-chat\"}[1h]))",
+                    "legendFormat": "Chat requêtes/h"
+                },
+                {
+                    "expr": "sum(increase(vllm:request_success_total{job=\"vllm-fim\"}[1h]))",
+                    "legendFormat": "FIM requêtes/h"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "min": 0,
+                    "custom": {
+                        "fillOpacity": 25,
+                        "lineWidth": 2,
+                        "gradientMode": "scheme",
+                        "stacking": {
+                            "mode": "normal"
+                        }
+                    }
+                }
+            }
+        }
+    ],
+    "refresh": "1m",
+    "schemaVersion": 39,
+    "tags": [
+        "tom",
+        "usage",
+        "developers"
+    ],
+    "templating": {
+        "list": []
+    },
+    "time": {
+        "from": "now-7d",
+        "to": "now"
+    },
+    "timepicker": {},
+    "timezone": "browser",
+    "title": "TOM — Usage",
+    "uid": "tom-usage",
+    "version": 1
+}

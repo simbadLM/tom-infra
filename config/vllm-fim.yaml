@@ -1,0 +1,28 @@
+# =============================================================================
+# vLLM FIM — Configuration de référence
+# Modèle : cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit
+# Port   : 8001
+# =============================================================================
+# Ce fichier documente la configuration utilisée dans docker-compose.yml.
+# Il peut aussi être passé directement via : vllm serve --config config.yaml
+
+model: /models/cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit
+served_model_name: devstral-small-2-fim
+
+# Quantification
+quantization: awq
+dtype: auto
+
+# Contexte
+max_model_len: 16384
+
+# GPU
+gpu_memory_utilization: 0.25
+tensor_parallel_size: 1
+
+# Réseau
+host: 0.0.0.0
+port: 8001
+
+# Observabilité
+otlp_traces_endpoint: http://otel-collector:4317

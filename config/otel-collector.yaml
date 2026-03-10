@@ -1,0 +1,91 @@
+# =============================================================================
+# OpenTelemetry Collector — Configuration
+# Reçoit les traces/métriques de vLLM et les exporte vers Prometheus + Loki
+# =============================================================================
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # Scrape les métriques Prometheus des services
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: "vllm-chat"
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["vllm-chat:8000"]
+          metrics_path: /metrics
+
+        - job_name: "vllm-fim"
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["vllm-fim:8001"]
+          metrics_path: /metrics
+
+        - job_name: "qdrant"
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["qdrant:6333"]
+          metrics_path: /metrics
+
+processors:
+  batch:
+    send_batch_size: 1024
+    timeout: 5s
+
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  attributes:
+    actions:
+      - key: deployment.environment
+        value: production
+        action: upsert
+
+exporters:
+  # Export métriques vers Prometheus
+  prometheusremotewrite:
+    endpoint: http://prometheus:9090/api/v1/write
+    resource_to_telemetry_conversion:
+      enabled: true
+
+  # Export logs vers Loki
+  loki:
+    endpoint: http://loki:3100/loki/api/v1/push
+
+  # Debug (désactiver en production si trop verbeux)
+  debug:
+    verbosity: basic
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch, attributes]
+      # NOTE : pas de backend de traces persistant (Jaeger/Tempo).
+      # Les traces sont loguées pour diagnostic uniquement.
+      # Pour les persister, ajouter un exporter (ex: otlp/tempo).
+      exporters: [debug]
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, batch]
+      exporters: [prometheusremotewrite]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [loki]
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888

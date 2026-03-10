@@ -1,0 +1,210 @@
+##############################################################################
+# TOM — docker-compose.yml
+# Services principaux : vLLM Chat, vLLM FIM, Qdrant, tom-rag, Open WebUI
+##############################################################################
+
+services:
+
+  # ─── Inférence LLM — Chat (FP8) ────────────────────────────────────────────
+  vllm-chat:
+    image: vllm/vllm-openai:latest
+    container_name: tom-vllm-chat
+    restart: unless-stopped
+    ports:
+      - "${VLLM_CHAT_PORT:-8000}:8000"
+    volumes:
+      - ${MODELS_DIR:-/opt/tom/models}:/models:ro
+    environment:
+      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN:-}
+      - VLLM_USAGE_SOURCE=production
+    command: >
+      --model /models/mistralai/Devstral-Small-2-24B-Instruct-2512
+      --served-model-name devstral-small-2
+      --quantization fp8
+      --max-model-len 262144
+      --enable-prefix-caching
+      --tool-call-parser mistral
+      --enable-auto-tool-choice
+      --gpu-memory-utilization 0.55
+      --port 8000
+      --host 0.0.0.0
+      --tensor-parallel-size 1
+      --dtype auto
+      --api-key ${VLLM_API_KEY:-tom-default-key}
+      --otlp-traces-endpoint http://otel-collector:4317
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - tom-net
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  # ─── Inférence LLM — FIM / Autocomplétion (AWQ 4-bit) ─────────────────────
+  vllm-fim:
+    image: vllm/vllm-openai:latest
+    container_name: tom-vllm-fim
+    restart: unless-stopped
+    ports:
+      - "${VLLM_FIM_PORT:-8001}:8001"
+    volumes:
+      - ${MODELS_DIR:-/opt/tom/models}:/models:ro
+    environment:
+      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN:-}
+      - VLLM_USAGE_SOURCE=production
+    command: >
+      --model /models/cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit
+      --served-model-name devstral-small-2-fim
+      --quantization awq
+      --max-model-len 16384
+      --gpu-memory-utilization 0.25
+      --port 8001
+      --host 0.0.0.0
+      --tensor-parallel-size 1
+      --dtype auto
+      --api-key ${VLLM_API_KEY:-tom-default-key}
+      --otlp-traces-endpoint http://otel-collector:4317
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - tom-net
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  # ─── Base vectorielle — Qdrant ─────────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: tom-qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+      - ./config/qdrant-config.yaml:/qdrant/config/production.yaml:ro
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:6333/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - tom-net
+
+  # ─── Backend RAG — tom-rag ─────────────────────────────────────────────────
+  tom-rag:
+    build:
+      context: ./tom-rag
+      dockerfile: Dockerfile
+    image: tom-rag:latest
+    container_name: tom-rag
+    restart: unless-stopped
+    ports:
+      - "${TOM_RAG_PORT:-8080}:8080"
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+      - VLLM_CHAT_URL=http://vllm-chat:8000/v1
+      - VLLM_API_KEY=${VLLM_API_KEY:-tom-default-key}
+      - EMBEDDING_MODEL_PATH=/models/BAAI/bge-m3
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+    volumes:
+      - ${MODELS_DIR:-/opt/tom/models}:/models:ro
+      - tom-rag-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - tom-net
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      vllm-chat:
+        condition: service_healthy
+
+  # ─── Interface utilisateur — Open WebUI ────────────────────────────────────
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: tom-open-webui
+    restart: unless-stopped
+    ports:
+      - "${WEBUI_PORT:-3001}:8080"
+    environment:
+      - OPENAI_API_BASE_URLS=http://vllm-chat:8000/v1
+      - OPENAI_API_KEYS=${VLLM_API_KEY:-tom-default-key}
+      - WEBUI_AUTH=true
+      - WEBUI_NAME=TOM
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-changeme-secret-key}
+      - ENABLE_SIGNUP=${ENABLE_SIGNUP:-false}
+      - DEFAULT_MODELS=devstral-small-2
+      - ENABLE_OLLAMA_API=false
+    volumes:
+      - open-webui-data:/app/backend/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - tom-net
+    depends_on:
+      vllm-chat:
+        condition: service_healthy
+
+  # ─── OTel Collector (partagé entre les deux compose) ───────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: tom-otel-collector
+    restart: unless-stopped
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      - "4318:4318"
+      - "8888:8888"
+    volumes:
+      - ./config/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks:
+      - tom-net
+
+# ─── Volumes persistants ─────────────────────────────────────────────────────
+volumes:
+  qdrant-data:
+    driver: local
+  tom-rag-data:
+    driver: local
+  open-webui-data:
+    driver: local
+
+# ─── Réseau interne ──────────────────────────────────────────────────────────
+networks:
+  tom-net:
+    name: tom-net
+    driver: bridge

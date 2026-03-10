@@ -1,0 +1,33 @@
+{
+    "models": [
+        {
+            "title": "TOM Chat",
+            "provider": "openai",
+            "model": "devstral-small-2",
+            "apiBase": "http://[IP_SERVEUR]:8000/v1",
+            "apiKey": "REMPLACER_PAR_TOKEN_DEV"
+        }
+    ],
+    "tabAutocompleteModel": {
+        "title": "TOM FIM",
+        "provider": "openai",
+        "model": "devstral-small-2-fim",
+        "apiBase": "http://[IP_SERVEUR]:8001/v1",
+        "apiKey": "REMPLACER_PAR_TOKEN_DEV"
+    },
+    "contextProviders": [
+        {
+            "name": "http",
+            "params": {
+                "url": "http://[IP_SERVEUR]:8080/search",
+                "title": "TOM RAG"
+            }
+        }
+    ],
+    "requestOptions": {
+        "maxTokens": 8192
+    },
+    "experimental": {
+        "contextLength": 131072
+    }
+}

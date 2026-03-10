@@ -1,0 +1,33 @@
+# =============================================================================
+# vLLM Chat — Configuration de référence
+# Modèle : mistralai/Devstral-Small-2-24B-Instruct-2512
+# Port   : 8000
+# =============================================================================
+# Ce fichier documente la configuration utilisée dans docker-compose.yml.
+# Il peut aussi être passé directement via : vllm serve --config config.yaml
+
+model: /models/mistralai/Devstral-Small-2-24B-Instruct-2512
+served_model_name: devstral-small-2
+
+# Quantification
+quantization: fp8
+dtype: auto
+
+# Contexte et cache
+max_model_len: 262144
+enable_prefix_caching: true
+
+# Tool calling
+tool_call_parser: mistral
+enable_auto_tool_choice: true
+
+# GPU
+gpu_memory_utilization: 0.55
+tensor_parallel_size: 1
+
+# Réseau
+host: 0.0.0.0
+port: 8000
+
+# Observabilité
+otlp_traces_endpoint: http://otel-collector:4317
