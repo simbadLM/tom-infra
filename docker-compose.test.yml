@@ -1,10 +1,7 @@
 ##############################################################################
 # TOM — docker-compose.test.yml
-# Configuration de test pour Mac M1/M2/M3 (Apple Silicon)
-#
-# ⚠️  vLLM nécessite CUDA → on utilise Ollama en natif sur le Mac.
-#     Ce compose démarre uniquement les services annexes.
-#     Ollama tourne directement sur le Mac (accès Metal GPU).
+# Configuration de test légère (VM sans GPU NVIDIA)
+# Utilise Ollama en natif (CPU ou Apple Metal) à la place de vLLM
 #
 # Démarrage :
 #   1. Installer & lancer Ollama        → voir TESTING.md
@@ -33,18 +30,18 @@ services:
       - tom-net
 
   # ─── Open WebUI ───────────────────────────────────────────────────────────
-  # Se connecte à Ollama tournant sur le Mac (host.docker.internal)
+  # Se connecte à Ollama tournant sur le host
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     container_name: tom-open-webui
     restart: unless-stopped
     ports:
       - "${WEBUI_PORT:-3001}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
-      # Connexion vers Ollama sur le host Mac
       - OLLAMA_BASE_URLS=http://host.docker.internal:11434
       - ENABLE_OLLAMA_API=true
-      # Désactiver le mode OpenAI (pas de vLLM)
       - ENABLE_OPENAI_API=false
       - WEBUI_AUTH=true
       - WEBUI_NAME=TOM (TEST)
