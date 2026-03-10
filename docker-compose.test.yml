@@ -1,0 +1,86 @@
+##############################################################################
+# TOM — docker-compose.test.yml
+# Configuration de test pour Mac M1/M2/M3 (Apple Silicon)
+#
+# ⚠️  vLLM nécessite CUDA → on utilise Ollama en natif sur le Mac.
+#     Ce compose démarre uniquement les services annexes.
+#     Ollama tourne directement sur le Mac (accès Metal GPU).
+#
+# Démarrage :
+#   1. Installer & lancer Ollama        → voir TESTING.md
+#   2. cp config/.env.test .env
+#   3. docker compose -f docker-compose.test.yml up -d
+##############################################################################
+
+services:
+
+  # ─── Qdrant ────────────────────────────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: tom-qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:6333/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - tom-net
+
+  # ─── Open WebUI ───────────────────────────────────────────────────────────
+  # Se connecte à Ollama tournant sur le Mac (host.docker.internal)
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: tom-open-webui
+    restart: unless-stopped
+    ports:
+      - "${WEBUI_PORT:-3001}:8080"
+    environment:
+      # Connexion vers Ollama sur le host Mac
+      - OLLAMA_BASE_URLS=http://host.docker.internal:11434
+      - ENABLE_OLLAMA_API=true
+      # Désactiver le mode OpenAI (pas de vLLM)
+      - ENABLE_OPENAI_API=false
+      - WEBUI_AUTH=true
+      - WEBUI_NAME=TOM (TEST)
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-test-secret-key}
+      - ENABLE_SIGNUP=true
+    volumes:
+      - open-webui-data:/app/backend/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - tom-net
+
+  # ─── OTel Collector ────────────────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: tom-otel-collector
+    restart: unless-stopped
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      - "8888:8888"
+    volumes:
+      - ./config/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks:
+      - tom-net
+
+volumes:
+  qdrant-data:
+    driver: local
+  open-webui-data:
+    driver: local
+
+networks:
+  tom-net:
+    name: tom-net
+    driver: bridge
