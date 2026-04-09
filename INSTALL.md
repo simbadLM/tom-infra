@@ -1,27 +1,40 @@
 # TOM — Guide d'installation
 
-> **Objectif** : déployer la stack TOM complète en une journée.
+> **Objectif** : déployer la stack TOM complète sur une machine sans accès internet.
 > **Cible** : Ubuntu 22.04 LTS, NVIDIA RTX Pro 6000 Blackwell (96 GB VRAM)
+
+---
+
+## Contrainte de déploiement
+
+La machine cible n'a **aucun accès internet**. Le déploiement suit ce flux obligatoire :
+
+```
+Machine internet  →  GitLab interne (mirror)
+                          ↓
+PC avec accès GitLab  →  disque externe
+                          ↓
+Station blanche  →  contrôle SSI + antiviral
+                          ↓
+Machine cible  →  installation depuis disque
+```
 
 ---
 
 ## Table des matières
 
-1. [Prérequis](#1-prérequis)
-2. [Installation des drivers NVIDIA](#2-installation-des-drivers-nvidia)
-3. [Téléchargement des modèles](#3-téléchargement-des-modèles)
-4. [Démarrage de la stack](#4-démarrage-de-la-stack)
-5. [Validation du déploiement](#5-validation-du-déploiement)
-6. [Génération de l'image golden](#6-génération-de-limage-golden)
-7. [Ouverture aux utilisateurs](#7-ouverture-aux-utilisateurs)
-8. [Accès aux dashboards Grafana](#8-accès-aux-dashboards-grafana)
-9. [Maintenance](#9-maintenance)
+1. [Étape 1 — Machine avec internet (mirror)](#étape-1--machine-avec-internet)
+2. [Étape 2 — PC GitLab + disque externe](#étape-2--pc-avec-accès-gitlab--disque-externe)
+3. [Étape 3 — Station blanche](#étape-3--station-blanche)
+4. [Étape 4 — Machine cible (la bête)](#étape-4--machine-cible)
+5. [Étape 5 — Ouverture aux utilisateurs](#étape-5--ouverture-aux-utilisateurs)
+6. [Maintenance](#maintenance)
 
 ---
 
-## 1. Prérequis
+## Prérequis
 
-### Matériel
+### Matériel (machine cible)
 - **GPU** : NVIDIA RTX Pro 6000 Blackwell (96 GB VRAM)
 - **RAM** : 64 GB minimum recommandé
 - **Stockage** : 200 GB libres minimum
@@ -29,103 +42,159 @@
   - ~50 GB pour Docker (images + volumes)
   - ~50 GB marge + backups
 
-### Logiciels
+### Logiciels (machine cible)
 - Ubuntu 22.04 LTS (durci, déjà en place)
 - Docker Engine 24+ avec Docker Compose v2
-- Python 3.10+ (pour `huggingface-cli`)
-- Accès internet depuis le serveur (téléchargement modèles uniquement)
-- Le code source **tom-rag** cloné dans le répertoire `./tom-rag/` :
-  ```bash
-  git clone <URL_DU_REPO_TOM_RAG> tom-rag
-  ```
 
-### Réseau
-- Le serveur doit être accessible sur le réseau interne
-- Ports à ouvrir/vérifier :
+### Disque externe
+- **Capacité** : 200 GB minimum
+- Format : ext4 ou exFAT
 
-| Port | Service        | Usage                     |
-|------|----------------|---------------------------|
-| 8000 | vLLM Chat      | API LLM (Chat + tools)    |
-| 8001 | vLLM FIM       | API LLM (autocomplétion)  |
-| 8080 | tom-rag        | Backend RAG               |
-| 3001 | Open WebUI     | Interface web             |
-| 3000 | Grafana        | Dashboards observabilité  |
-| 6333 | Qdrant         | Base vectorielle (interne)|
-| 9090 | Prometheus     | Métriques (interne)       |
+### Machine internet
+- Docker installé
+- Git + Git LFS
+- Python 3.10+ avec pip
+- Accès internet (registries Docker, HuggingFace, PyPI)
+- Accès au GitLab interne
 
-### HuggingFace
-- Créer un compte sur [huggingface.co](https://huggingface.co)
-- Accepter la licence du modèle Devstral si nécessaire
-- Générer un token d'accès (Settings → Access Tokens)
-
-### Vérifications préalables
-
-```bash
-# Docker installé ?
-docker --version
-docker compose version
-
-# GPU détecté (avant installation drivers) ?
-lspci | grep -i nvidia
-
-# Espace disque
-df -h /opt
-```
+### GitLab interne
+- Container Registry activé
+- Git LFS activé
+- PyPI Registry activé (optionnel)
 
 ---
 
-## 2. Installation des drivers NVIDIA
+## Étape 1 — Machine avec internet
+
+**Machine** : poste avec accès internet + accès GitLab interne
 
 ```bash
-cd /chemin/vers/tom-infra
-sudo ./scripts/install-gpu-drivers.sh
+cd tom-infra
+
+# Configurer les accès
+export HF_TOKEN="hf_votre_token_ici"
+export GITLAB_REGISTRY="gitlab.internal:5050"
+export GITLAB_URL="https://gitlab.internal"
+export GITLAB_TOKEN="glpat-xxxx"
+
+# Lancer le mirror
+./scripts/mirror-to-gitlab.sh
 ```
 
 Le script :
-1. Supprime les anciens drivers NVIDIA
-2. Installe les prérequis (build-essential, dkms, headers)
-3. Ajoute le dépôt NVIDIA CUDA
-4. Installe le driver 560+ et CUDA 12.x
-5. Installe NVIDIA Container Toolkit
-6. Configure Docker pour utiliser le GPU
-7. Vérifie que `nvidia-smi` détecte 96 GB VRAM
+1. Pull les 7 images Docker publiques → push vers GitLab Container Registry
+2. Télécharge les 3 modèles HuggingFace (~80 GB) → push via Git LFS
+3. Télécharge les packages Python → push vers GitLab PyPI Registry
+4. Génère `manifest.json` avec SHA256 de chaque ressource
 
-**En cas d'erreur** → voir [troubleshooting.md](docs/troubleshooting.md#driver-nvidia-non-détecté)
+**Vérifier** :
+- Le résumé affiché indique le statut de chaque ressource
+- Noter le tag de release (ex: `tom-release-2026-04-09`)
+
+> ⏱️ **Durée estimée** : 1-3h selon la bande passante.
+
+---
+
+## Étape 2 — PC avec accès GitLab + disque externe
+
+**Machine** : poste avec accès GitLab interne (pas besoin d'internet)
+
+### 2a. Préparer les drivers NVIDIA
+
+Copier manuellement les packages des drivers NVIDIA dans le disque externe :
+
+```bash
+mkdir -p /media/disk/drivers
+
+# Copier les .deb des drivers NVIDIA depuis le dépôt interne ou le partage réseau :
+# - cuda-keyring_*.deb
+# - cuda-drivers_*.deb
+# - cuda-toolkit-12-6*.deb
+# - nvidia-container-toolkit*.deb
+# - Toutes les dépendances .deb nécessaires
+cp /chemin/vers/drivers/*.deb /media/disk/drivers/
+```
+
+### 2b. Préparer le disque
+
+```bash
+cd tom-infra
+./scripts/prepare-external-disk.sh --output /media/disk
+```
+
+Le script :
+1. Pull les images Docker depuis GitLab → `docker save` → `/media/disk/images/*.tar`
+2. Clone les modèles via Git LFS → `/media/disk/models/`
+3. Télécharge les packages Python → `/media/disk/packages/`
+4. Copie `manifest.json` depuis GitLab
+5. Vérifie les SHA256 de chaque fichier
+6. Génère `/media/disk/disk-sha256.txt`
+
+**Vérifier** : le résumé affiche `🟢 GO`
+
+### 2c. Démonter proprement
+
+```bash
+umount /media/disk
+```
+
+---
+
+## Étape 3 — Station blanche
+
+**Procédure SSI obligatoire** :
+
+1. Brancher le disque externe
+2. Vérifier l'intégrité :
+   ```bash
+   cd /media/disk
+   sha256sum -c disk-sha256.txt
+   ```
+3. Lancer le contrôle antiviral
+4. Validation SSI
+5. Débrancher le disque
+
+---
+
+## Étape 4 — Machine cible
+
+**Machine** : la bête (Ubuntu 22.04, RTX Pro 6000, **aucun accès internet**)
+
+### 4a. Charger les ressources depuis le disque
+
+```bash
+# Brancher le disque externe
+
+cd /chemin/vers/tom-infra
+./scripts/load-from-disk.sh --input /media/disk
+```
+
+Le script :
+1. Vérifie `disk-sha256.txt` (intégrité globale)
+2. Vérifie le SHA256 de chaque fichier contre `manifest.json`
+3. Charge les images Docker (`docker load`)
+4. Installe les packages Python (offline)
+5. Copie les modèles vers `/opt/tom/models/`
+6. Valide que tout est en place
+
+**Vérifier** : le résumé affiche `🟢 GO`
+
+### 4b. Installer les drivers GPU
+
+```bash
+# Copier les drivers du disque vers /opt/tom/drivers/
+sudo mkdir -p /opt/tom/drivers
+sudo cp /media/disk/drivers/* /opt/tom/drivers/
+
+# Installer
+sudo ./scripts/install-gpu-drivers.sh
+```
 
 > ⚠️ Un redémarrage peut être nécessaire après l'installation du driver.
 
----
-
-## 3. Téléchargement des modèles
+### 4c. Configuration de l'environnement
 
 ```bash
-# Définir le token HuggingFace
-export HF_TOKEN="hf_votre_token_ici"
-
-# Lancer le téléchargement (~80 GB au total)
-./scripts/download-models.sh
-```
-
-Modèles téléchargés dans `/opt/tom/models/` :
-
-| Modèle | Usage | Taille approx |
-|--------|-------|---------------|
-| `mistralai/Devstral-Small-2-24B-Instruct-2512` | Chat (FP8) | ~48 GB |
-| `cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit` | FIM (AWQ) | ~14 GB |
-| `BAAI/bge-m3` | Embeddings RAG | ~2 GB |
-
-Le script vérifie les checksums SHA256 de chaque fichier téléchargé.
-
-> ⏱️ **Durée estimée** : 30-90 min selon la bande passante.
-
----
-
-## 4. Démarrage de la stack
-
-### 4.1 Configuration de l'environnement
-
-```bash
-# Copier le template et adapter les valeurs
 cp config/.env.template .env
 nano .env
 ```
@@ -141,42 +210,24 @@ Variables importantes à modifier :
 openssl rand -hex 32
 ```
 
-### 4.2 Démarrage des services principaux
+### 4d. Démarrage des services
 
 ```bash
+# Services principaux
 docker compose up -d
-```
 
-Vérifier que tous les services démarrent :
-
-```bash
-docker compose ps
-docker compose logs -f  # Ctrl+C pour quitter
-```
-
-> ⏱️ **Le chargement des modèles vLLM prend 2-5 minutes.**
-> Attendez que les healthchecks passent au vert.
-
-```bash
-# Vérifier la santé des services
+# Attendre le chargement des modèles (2-5 min)
 docker compose ps --format "table {{.Name}}\t{{.Status}}"
-```
 
-### 4.3 Démarrage du monitoring
-
-```bash
+# Monitoring
 docker compose -f docker-compose.monitoring.yml up -d
 ```
 
----
-
-## 5. Validation du déploiement
+### 4e. Validation du déploiement
 
 ```bash
 ./scripts/benchmark.sh
 ```
-
-Le benchmark exécute 5 tests :
 
 | Test | Critère | Seuil |
 |------|---------|-------|
@@ -187,49 +238,28 @@ Le benchmark exécute 5 tests :
 | tom-rag | Endpoint `/health` | HTTP 200 |
 
 Résultat dans `benchmark-report.json` :
-- `"overall": "go"` → ✅ prêt pour la production
-- `"overall": "nogo"` → ❌ corriger les problèmes identifiés
+- `"overall": "go"` → ✅ prêt
+- `"overall": "nogo"` → ❌ voir [troubleshooting.md](docs/troubleshooting.md)
 
-```bash
-# Lire le rapport
-cat benchmark-report.json | python3 -m json.tool
-```
-
-**En cas d'échec** → voir [troubleshooting.md](docs/troubleshooting.md)
-
----
-
-## 6. Génération de l'image golden
-
-Une fois le benchmark validé (`go`), créer une image de recovery :
+### 4f. Image golden
 
 ```bash
 sudo ./scripts/golden-image.sh /dev/sda /opt/tom/golden-images
 ```
 
-Le script :
-1. Vérifie que `benchmark-report.json` indique `go`
-2. Crée un snapshot `dd` de la partition système
-3. Nomme l'image : `tom-golden-YYYY-MM-DD.img`
-4. Calcule et stocke le SHA256
-
-> ⚠️ **Espace requis** : la taille de l'image = taille de la partition source.
-> Prévoir un stockage externe si nécessaire.
-
 ---
 
-## 7. Ouverture aux utilisateurs
+## Étape 5 — Ouverture aux utilisateurs
 
-### 7a. Créer les comptes Open WebUI
+### 5a. Créer les comptes Open WebUI
 
-Accéder à `http://[IP_SERVEUR]:3001`.
+Accéder à `http://[IP_SERVEUR]:3001`
 
 > 🔑 **Le premier compte créé devient automatiquement administrateur.**
 
 Créer un compte par développeur, soit via l'interface admin, soit en batch via l'API :
 
 ```bash
-# Créer un compte utilisateur
 curl -X POST http://[IP_SERVEUR]:3001/api/v1/auths/signup \
   -H "Content-Type: application/json" \
   -d '{
@@ -239,19 +269,12 @@ curl -X POST http://[IP_SERVEUR]:3001/api/v1/auths/signup \
   }'
 ```
 
-### 7b. Générer les tokens API pour Continue.dev
+### 5b. Générer les tokens API pour Continue.dev
 
-Format recommandé : `tom-dev-[nom]-[id]`
-Exemple : `tom-dev-dupont-001`
+Format : `tom-dev-[nom]-[id]` (ex: `tom-dev-dupont-001`)
 
 Pour chaque développeur :
 
-1. **Générer un token unique** :
-```bash
-echo "tom-dev-$(echo $NOM | tr '[:upper:]' '[:lower:]')-$(printf '%03d' $NUM)"
-```
-
-2. **Créer un `continue-config.json` personnalisé** :
 ```bash
 # Depuis le template
 cp config/continue-config.json /tmp/config-dupont.json
@@ -261,13 +284,13 @@ sed -i "s/\[IP_SERVEUR\]/192.168.1.100/g" /tmp/config-dupont.json
 sed -i "s/REMPLACER_PAR_TOKEN_DEV/tom-dev-dupont-001/g" /tmp/config-dupont.json
 ```
 
-3. **Distribuer au développeur** :
-   - Le fichier `continue-config.json` personnalisé
-   - Le fichier `.vsix` Continue.dev depuis `dist/`
+Distribuer au développeur :
+- Le fichier `continue-config.json` personnalisé
+- Le fichier `.vsix` Continue.dev depuis `dist/`
 
-### 7c. Registre des tokens
+### 5c. Registre des tokens
 
-Créer et maintenir la table de correspondance :
+Créer et maintenir la table de correspondance token → identité :
 
 ```bash
 sudo mkdir -p /opt/tom/admin
@@ -283,7 +306,7 @@ Fichier `/opt/tom/admin/token-registry.json` :
       "token": "tom-dev-dupont-001",
       "name": "Dupont",
       "email": "dupont@thales.com",
-      "created": "2024-01-15",
+      "created": "2026-04-09",
       "active": true
     }
   ]
@@ -291,13 +314,10 @@ Fichier `/opt/tom/admin/token-registry.json` :
 ```
 
 ```bash
-# Restreindre l'accès
 sudo chmod 600 /opt/tom/admin/token-registry.json
 ```
 
----
-
-## 8. Accès aux dashboards Grafana
+### 5d. Accès Grafana
 
 Accéder à `http://[IP_SERVEUR]:3000`
 
@@ -305,11 +325,9 @@ Accéder à `http://[IP_SERVEUR]:3000`
 - **Dashboard Ops** : monitoring temps réel (VRAM, TTFT, queues, erreurs)
 - **Dashboard Usage** : métriques d'adoption et consommation par utilisateur
 
-Les dashboards sont auto-provisionnés au démarrage.
-
 ---
 
-## 9. Maintenance
+## Maintenance
 
 ### Sauvegardes
 
@@ -318,30 +336,22 @@ Les dashboards sont auto-provisionnés au démarrage.
 ./scripts/backup.sh
 
 # Les 10 derniers backups sont conservés dans /opt/tom/backups/
-ls -lh /opt/tom/backups/
 ```
 
 ### Restauration
 
 ```bash
-# Lister les backups disponibles
-./scripts/restore.sh
-
-# Restaurer depuis un backup
 ./scripts/restore.sh /opt/tom/backups/tom-backup-YYYYMMDD-HHMMSS.tar.gz
 ```
 
-### Mises à jour des services
+### Mise à jour
 
-```bash
-# Mettre à jour les images Docker
-docker compose pull
-docker compose up -d
-
-# Mettre à jour le monitoring
-docker compose -f docker-compose.monitoring.yml pull
-docker compose -f docker-compose.monitoring.yml up -d
-```
+Pour mettre à jour TOM, reprendre le flux complet :
+1. `mirror-to-gitlab.sh` sur la machine internet (nouveau tag de release)
+2. `prepare-external-disk.sh` sur le PC GitLab
+3. Passage en station blanche
+4. `load-from-disk.sh` sur la machine cible
+5. `docker compose up -d` pour redémarrer avec les nouvelles images
 
 ### Crontab recommandée
 

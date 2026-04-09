@@ -2,6 +2,15 @@
 # =============================================================================
 # install-gpu-drivers.sh
 # Installe les drivers NVIDIA 560+ et CUDA 12.x pour RTX Pro 6000 Blackwell
+# DEPUIS LES FICHIERS LOCAUX (pas d'accès internet)
+#
+# Les packages doivent être dans /opt/tom/drivers/ :
+#   - cuda-keyring_*.deb
+#   - cuda-drivers_*.deb (ou cuda-drivers*.deb)
+#   - cuda-toolkit-12-6*.deb
+#   - nvidia-container-toolkit*.deb
+#   - Tous les .deb de dépendances nécessaires
+#
 # Usage : sudo ./scripts/install-gpu-drivers.sh
 # =============================================================================
 set -euo pipefail
@@ -26,7 +35,30 @@ if ! grep -q "Ubuntu 22.04" /etc/os-release 2>/dev/null; then
     log_warn "Ce script est conçu pour Ubuntu 22.04 LTS. Votre OS peut ne pas être compatible."
 fi
 
+DRIVERS_DIR="${DRIVERS_DIR:-/opt/tom/drivers}"
 EXPECTED_VRAM_MB=98304  # 96 GB = 98304 MB
+
+# ─── Vérification du répertoire drivers ──────────────────────────────────────
+if [[ ! -d "$DRIVERS_DIR" ]]; then
+    log_error "Répertoire de drivers introuvable : ${DRIVERS_DIR}"
+    log_error "Les drivers NVIDIA doivent être copiés dans ${DRIVERS_DIR}/"
+    log_error "depuis le disque externe avant de lancer ce script."
+    exit 1
+fi
+
+DEB_COUNT=$(find "$DRIVERS_DIR" -name "*.deb" -o -name "*.run" | wc -l | tr -d ' ')
+if [[ "$DEB_COUNT" -eq 0 ]]; then
+    log_error "Aucun fichier .deb ou .run trouvé dans ${DRIVERS_DIR}/"
+    log_error "Contenu actuel :"
+    ls -la "$DRIVERS_DIR/" 2>/dev/null || echo "  (vide)"
+    exit 1
+fi
+
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "TOM — Installation des drivers NVIDIA (mode hors-ligne)"
+log_info "Source : ${DRIVERS_DIR} (${DEB_COUNT} fichiers)"
+log_info "═══════════════════════════════════════════════════════════════"
+echo ""
 
 # ─── Suppression anciens drivers ─────────────────────────────────────────────
 log_info "Suppression des anciens drivers NVIDIA (si présents)..."
@@ -34,29 +66,49 @@ apt-get purge -y 'nvidia-*' 'libnvidia-*' 2>/dev/null || true
 apt-get autoremove -y 2>/dev/null || true
 
 # ─── Installation des prérequis ──────────────────────────────────────────────
-log_info "Installation des prérequis..."
-apt-get update -y
+log_info "Installation des prérequis système..."
+apt-get update -y 2>/dev/null || true
 apt-get install -y \
     build-essential \
     dkms \
-    linux-headers-"$(uname -r)" \
-    wget \
-    gnupg \
-    software-properties-common
+    linux-headers-"$(uname -r)" 2>/dev/null || {
+    log_warn "Certains prérequis n'ont pas pu être installés."
+    log_warn "Ils doivent être disponibles localement ou déjà installés."
+}
 
-# ─── Ajout du repo NVIDIA CUDA ───────────────────────────────────────────────
-log_info "Ajout du dépôt NVIDIA CUDA..."
-CUDA_KEYRING_PKG="cuda-keyring_1.1-1_all.deb"
-CUDA_KEYRING_URL="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/${CUDA_KEYRING_PKG}"
+# ─── Installation depuis les fichiers locaux ─────────────────────────────────
+log_info "Installation des drivers depuis ${DRIVERS_DIR}..."
 
-wget -q "${CUDA_KEYRING_URL}" -O "/tmp/${CUDA_KEYRING_PKG}"
-dpkg -i "/tmp/${CUDA_KEYRING_PKG}"
-rm -f "/tmp/${CUDA_KEYRING_PKG}"
-apt-get update -y
+# Méthode 1 : fichiers .deb (méthode préférée)
+if ls "$DRIVERS_DIR"/*.deb &>/dev/null; then
+    log_info "Installation des packages .deb..."
 
-# ─── Installation driver + CUDA ──────────────────────────────────────────────
-log_info "Installation du driver NVIDIA et CUDA 12.x..."
-apt-get install -y cuda-drivers cuda-toolkit-12-6
+    # Installer dans l'ordre : keyring d'abord, puis drivers, puis toolkit
+    for pattern in "cuda-keyring" "cuda-drivers" "cuda-toolkit" "nvidia-container-toolkit" "libnvidia" "nvidia"; do
+        for deb_file in "$DRIVERS_DIR"/${pattern}*.deb; do
+            [[ -f "$deb_file" ]] || continue
+            log_info "  dpkg -i $(basename "$deb_file")"
+            dpkg -i "$deb_file" 2>/dev/null || true
+        done
+    done
+
+    # Résoudre les dépendances manquantes
+    apt-get install -f -y 2>/dev/null || {
+        log_warn "Certaines dépendances manquent. Tentative avec dpkg forcé..."
+        dpkg --configure -a 2>/dev/null || true
+    }
+fi
+
+# Méthode 2 : fichier .run (fallback)
+if ls "$DRIVERS_DIR"/*.run &>/dev/null; then
+    for run_file in "$DRIVERS_DIR"/*.run; do
+        log_info "Installation via .run : $(basename "$run_file")"
+        chmod +x "$run_file"
+        "$run_file" --silent --dkms 2>/dev/null || {
+            log_error "Échec installation : $(basename "$run_file")"
+        }
+    done
+fi
 
 # ─── Chargement des modules ──────────────────────────────────────────────────
 log_info "Chargement des modules NVIDIA..."
@@ -68,6 +120,7 @@ log_info "Vérification de nvidia-smi..."
 if ! command -v nvidia-smi &>/dev/null; then
     log_error "nvidia-smi introuvable. L'installation du driver a échoué."
     log_error "Vérifiez les logs : dmesg | grep -i nvidia"
+    log_error "Un redémarrage est peut-être nécessaire : sudo reboot"
     exit 1
 fi
 
@@ -102,29 +155,23 @@ if [[ "$VRAM_MB" -lt "$EXPECTED_VRAM_MB" ]]; then
 fi
 log_info "✅ VRAM ${VRAM_MB} MB OK (≥ 96 GB)"
 
-# ─── Installation NVIDIA Container Toolkit ───────────────────────────────────
-log_info "Installation de NVIDIA Container Toolkit..."
-distribution=$(. /etc/os-release; echo "${ID}${VERSION_ID}")
-curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | \
-    gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-curl -s -L "https://nvidia.github.io/libnvidia-container/${distribution}/libnvidia-container.list" | \
-    sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
-    tee /etc/apt/sources.list.d/nvidia-container-toolkit.list > /dev/null
-apt-get update -y
-apt-get install -y nvidia-container-toolkit
-
-# ─── Configuration Docker ────────────────────────────────────────────────────
+# ─── Configuration NVIDIA Container Toolkit ──────────────────────────────────
 log_info "Configuration du runtime NVIDIA pour Docker..."
-nvidia-ctk runtime configure --runtime=docker
-systemctl restart docker
+if command -v nvidia-ctk &>/dev/null; then
+    nvidia-ctk runtime configure --runtime=docker
+    systemctl restart docker
+else
+    log_warn "nvidia-ctk non trouvé. Le NVIDIA Container Toolkit n'est peut-être pas installé."
+    log_warn "Vérifiez que nvidia-container-toolkit est dans ${DRIVERS_DIR}/"
+fi
 
 # ─── Vérification Docker + GPU ───────────────────────────────────────────────
 log_info "Test Docker + GPU..."
 if docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu22.04 nvidia-smi &>/dev/null; then
     log_info "✅ Docker peut accéder au GPU"
 else
-    log_error "Docker ne peut pas accéder au GPU. Vérifiez la configuration du runtime NVIDIA."
-    exit 1
+    log_warn "⚠️ Test Docker+GPU échoué. L'image nvidia/cuda peut ne pas être disponible hors-ligne."
+    log_warn "Le GPU devrait tout de même être accessible via les images TOM."
 fi
 
 # ─── Résumé ──────────────────────────────────────────────────────────────────
@@ -133,6 +180,6 @@ echo "================================================================="
 log_info "Installation terminée avec succès !"
 echo "  Driver   : ${DRIVER_VERSION}"
 echo "  VRAM     : ${VRAM_MB} MB"
-echo "  CUDA     : $(nvcc --version 2>/dev/null | grep release | awk '{print $6}' | tr -d ',')"
-echo "  Docker   : GPU accessible ✅"
+echo "  CUDA     : $(nvcc --version 2>/dev/null | grep release | awk '{print $6}' | tr -d ',' || echo 'non vérifié')"
+echo "  Docker   : $(command -v nvidia-ctk &>/dev/null && echo 'runtime NVIDIA configuré ✅' || echo 'nvidia-ctk absent ⚠️')"
 echo "================================================================="

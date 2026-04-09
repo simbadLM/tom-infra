@@ -232,7 +232,7 @@ d'usage dans le dashboard **TOM — Usage**.
 
 ### Périmètre réseau
 - Le serveur est accessible **uniquement** depuis le réseau interne classifié
-- Accès internet sortant limité au téléchargement des modèles
+- **Aucun accès internet** — toutes les ressources sont déployées via disque externe (station blanche)
 - Aucun port exposé vers l'extérieur
 
 ### Authentification
